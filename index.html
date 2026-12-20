@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#070b14" />
+  <title>FLEET CARE — SIA FLEET CARE · RIGA</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FLEET CARE" />
+  <meta name="application-name" content="FLEET CARE" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #050811;
+      background-image:
+        radial-gradient(circle at 15% 0%, rgba(14, 165, 233, 0.14), transparent 42%),
+        radial-gradient(circle at 88% 12%, rgba(245, 158, 11, 0.09), transparent 38%);
+      color: #f8fafc;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+    .fc-card {
+      background: linear-gradient(180deg, rgba(16, 26, 46, 0.94) 0%, rgba(10, 17, 32, 0.97) 100%);
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.7), inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    }
+    .fc-cta {
+      background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 55%, #0f172a 100%);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 10px 24px -6px rgba(2, 132, 199, 0.45), inset 0 1px 0 0 rgba(255, 255, 255, 0.25);
+    }
+    .fc-press:active { transform: scale(0.97); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center text-slate-100">
+  <div class="w-full max-w-md min-h-screen flex flex-col bg-[#070b14] border-x border-slate-800/70">
+    <header class="sticky top-0 z-30 bg-[#070b14]/92 backdrop-blur-xl border-b border-slate-800/80 px-4 py-3 flex items-center justify-between gap-2">
+      <div>
+        <span class="font-black text-sm tracking-wider text-white block">FLEET CARE</span>
+        <p class="text-[11px] text-slate-400">SIA FLEET CARE · RIGA — GPS Stations</p>
+      </div>
+      <button type="button" onclick="locateNearestWashes(true)" class="px-3.5 py-2 rounded-xl fc-cta text-white text-xs font-extrabold fc-press">
+        📡 Update GPS
+      </button>
+    </header>
+
+    <main class="flex-1 p-4 space-y-4">
+      <div class="p-4 rounded-3xl fc-card space-y-1.5">
+        <h1 class="text-sm font-black text-white">Genarts &amp; PUTO Stations (GPS)</h1>
+        <p id="gps-status-text" class="text-xs text-slate-400">Checking phone GPS coordinates...</p>
+      </div>
+      <div id="washes-list" class="space-y-3"></div>
+    </main>
+  </div>
+
+  <script>
+    const WASH_LOCATIONS = [
+      { id: 'genarts_slokas_124', brand: 'Genarts', name: 'Genarts — Slokas iela 124 (Imanta)', address: 'Slokas iela 124, Kurzemes rajons, Rīga, LV-1067', lat: 56.9538, lng: 24.0256, badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/30' },
+      { id: 'genarts_imantas_17_9a', brand: 'Genarts', name: 'Genarts — Imantas 17. līnija 9a (Zolitūde)', address: 'Imantas 17. līnija 9a, Zemgales priekšpilsēta, Rīga, LV-1029', lat: 56.9412, lng: 24.0095, badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/30' },
+      { id: 'genarts_deglava_82', brand: 'Genarts', name: 'Genarts — Augusta Deglava iela 82 (Purvciems)', address: 'Augusta Deglava iela 82, Latgales apkaime, Rīga, LV-1084', lat: 56.9478, lng: 24.1852, badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/30' },
+      { id: 'genarts_lubanas_111', brand: 'Genarts', name: 'Genarts — Lubānas iela 111 (Pļavnieki)', address: 'Lubānas iela 111, Latgales apkaime, Rīga, LV-1019', lat: 56.9298, lng: 24.2054, badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/30' },
+      { id: 'genarts_piedrujas_2', brand: 'Genarts', name: 'Genarts — Piedrujas iela 2 (Dārzciems / Pļavnieki)', address: 'Piedrujas iela 2, Rīga, LV-1035', lat: 56.9355, lng: 24.1932, badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/30' },
+      { id: 'puto_slokas_96', brand: 'PUTO', name: 'PUTO — Slokas iela 96', address: 'Slokas iela 96, Rīga', lat: 56.9522, lng: 24.0415, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_jurkalnes_apuzes', brand: 'PUTO', name: 'PUTO — Jūrkalnes / Apuzes ielas stūris', address: 'Jūrkalnes iela / Apuzes iela, Rīga', lat: 56.9495, lng: 23.9985, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_kleistu_18c', brand: 'PUTO', name: 'PUTO — Kleistu iela 18c', address: 'Kleistu iela 18c, Rīga', lat: 56.9745, lng: 24.0135, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_jurmalas_103b', brand: 'PUTO', name: 'PUTO — Jūrmalas gatve 103B', address: 'Jūrmalas gatve 103B, Rīga', lat: 56.9428, lng: 24.0172, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_jaunmoku_30', brand: 'PUTO', name: 'PUTO — Jaunmoku iela 30 (Spice)', address: 'Jaunmoku iela 30, Rīga (Spice)', lat: 56.9212, lng: 24.0345, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_ranka_33', brand: 'PUTO', name: 'PUTO — Raņķa dambis 33', address: 'Raņķa dambis 33, Rīga', lat: 56.9462, lng: 24.0815, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_finiera_2a', brand: 'PUTO', name: 'PUTO — Finiera iela 2A', address: 'Finiera iela 2A, Rīga', lat: 56.9265, lng: 24.0932, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_valdeku_41', brand: 'PUTO', name: 'PUTO — Valdeķu iela 41', address: 'Valdeķu iela 41, Rīga', lat: 56.9125, lng: 24.1158, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_ganibu_21', brand: 'PUTO', name: 'PUTO — Ganību dambis 21', address: 'Ganību dambis 21, Rīga', lat: 56.9688, lng: 24.0985, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_mihaila_tala_2', brand: 'PUTO', name: 'PUTO — Mihaila Tāla iela 2 (New Hanza)', address: 'Mihaila Tāla iela 2, Rīga, LV-1045', lat: 56.9636, lng: 24.1096, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_stirnu_neste', brand: 'PUTO', name: 'PUTO — Stirnu iela pie Neste', address: 'Stirnu iela (pie Neste), Rīga, LV-1035', lat: 56.9618, lng: 24.1845, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_saharova_18', brand: 'PUTO', name: 'PUTO — Andreja Saharova iela 18', address: 'Andreja Saharova iela 18, Rīga', lat: 56.9352, lng: 24.2125, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_dubnas_2', brand: 'PUTO', name: 'PUTO — Dubnas iela 2', address: 'Dubnas iela 2, Rīga', lat: 56.9195, lng: 24.1895, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_grebenscikova_2a', brand: 'PUTO', name: 'PUTO — Grebenščikova iela 2A', address: 'Grebenščikova iela 2A, Rīga', lat: 56.9242, lng: 24.1465, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' },
+      { id: 'puto_robezu_2_dreilini', brand: 'PUTO', name: 'PUTO — Robežu iela 2, Dreiliņi (pie IKEA)', address: 'Robežu iela 2, Dreiliņi (pie IKEA)', lat: 56.9348, lng: 24.2472, badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' }
+    ];
+
+    let userGpsCoords = null;
+    let sortedWashes = WASH_LOCATIONS.map((w) => ({ ...w, distanceKm: null }));
+    let gpsWatchId = null;
+
+    function isValidLatLng(lat, lng) {
+      const nLat = Number(lat);
+      const nLng = Number(lng);
+      return (
+        Number.isFinite(nLat) &&
+        Number.isFinite(nLng) &&
+        nLat >= -90 && nLat <= 90 &&
+        nLng >= -180 && nLng <= 180 &&
+        !(nLat === 0 && nLng === 0)
+      );
+    }
+
+    function haversineKm(lat1, lng1, lat2, lng2) {
+      const R = 6371;
+      const dLat = ((lat2 - lat1) * Math.PI) / 180;
+      const dLng = ((lng2 - lng1) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((lat1 * Math.PI) / 180) *
+          Math.cos((lat2 * Math.PI) / 180) *
+          Math.sin(dLng / 2) *
+          Math.sin(dLng / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function formatDistanceLabel(km) {
+      if (typeof km !== 'number' || !Number.isFinite(km)) return '';
+      return km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`;
+    }
+
+    function buildGoogleMapsUrl(wash) {
+      const destination = encodeURIComponent(`${wash.address} (${wash.lat},${wash.lng})`);
+      const origin = userGpsCoords
+        ? `&origin=${encodeURIComponent(`${userGpsCoords.lat},${userGpsCoords.lng}`)}`
+        : '';
+      return `https://www.google.com/maps/dir/?api=1${origin}&destination=${destination}&travelmode=driving`;
+    }
+
+    function applyGpsCoordinates(lat, lng, accuracyMeters, statusMessage, isLiveCoords) {
+      const hasValidCoords = Boolean(isLiveCoords) && isValidLatLng(lat, lng);
+      const nLat = hasValidCoords ? Number(lat) : null;
+      const nLng = hasValidCoords ? Number(lng) : null;
+
+      userGpsCoords = hasValidCoords ? { lat: nLat, lng: nLng, accuracy: accuracyMeters || null } : null;
+
+      if (hasValidCoords) {
+        sortedWashes = WASH_LOCATIONS
+          .filter((w) => isValidLatLng(w.lat, w.lng))
+          .map((w) => {
+            const dist = haversineKm(nLat, nLng, Number(w.lat), Number(w.lng));
+            return { ...w, distanceKm: Number.isFinite(dist) ? dist : Number.POSITIVE_INFINITY };
+          })
+          .sort((a, b) => a.distanceKm - b.distanceKm);
+      } else {
+        sortedWashes = WASH_LOCATIONS.map((w) => ({ ...w, distanceKm: null }));
+      }
+
+      const statusEl = document.getElementById('gps-status-text');
+      if (statusEl) {
+        const accSuffix = hasValidCoords && accuracyMeters ? ` (±${Math.round(accuracyMeters)} m)` : '';
+        const coordsSuffix = hasValidCoords ? ` • ${nLat.toFixed(5)}, ${nLng.toFixed(5)}` : '';
+        statusEl.textContent = `${statusMessage}${accSuffix}${coordsSuffix}`;
+      }
+      renderWashesList();
+    }
+
+    function locateNearestWashes() {
+      const statusEl = document.getElementById('gps-status-text');
+      if (!navigator.geolocation) {
+        applyGpsCoordinates(null, null, null, 'GPS unsupported on this device', false);
+        return;
+      }
+      if (statusEl) statusEl.textContent = 'Requesting exact phone GPS...';
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!pos || !pos.coords) return;
+          applyGpsCoordinates(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, 'Exact GPS active • Sorted by nearest station', true);
+        },
+        (err) => {
+          const reason = err && err.code === 1
+            ? 'GPS blocked — allow Location permission'
+            : err && err.code === 2
+            ? 'GPS position unavailable'
+            : 'GPS timeout — tap Update GPS';
+          applyGpsCoordinates(null, null, null, reason, false);
+        },
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+      );
+    }
+
+    function renderWashesList() {
+      const listEl = document.getElementById('washes-list');
+      const hasLiveGps = Boolean(userGpsCoords);
+      const nearestId = hasLiveGps && sortedWashes[0] ? sortedWashes[0].id : null;
+
+      listEl.innerHTML = sortedWashes.map((w) => {
+        const isNearest = hasLiveGps && w.id === nearestId && typeof w.distanceKm === 'number';
+        return `
+          <div class="p-4 rounded-2xl fc-card ${isNearest ? 'border-emerald-500/60 ring-1 ring-emerald-500/30' : ''} space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${w.badgeClass}">${w.brand}</span>
+                  ${isNearest ? '<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">Nearest Now</span>' : ''}
+                </div>
+                <h2 class="text-sm font-extrabold text-white mt-1.5">${w.name}</h2>
+                <p class="text-xs text-slate-400 mt-0.5">${w.address}</p>
+              </div>
+              <span class="text-xs font-black ${isNearest ? 'text-emerald-400' : 'text-slate-300'} shrink-0">
+                ${hasLiveGps && typeof w.distanceKm === 'number' ? formatDistanceLabel(w.distanceKm) : 'No GPS'}
+              </span>
+            </div>
+            <a href="${buildGoogleMapsUrl(w)}" target="_blank" rel="noopener noreferrer"
+               class="w-full py-2.5 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-sky-300 text-xs font-extrabold flex items-center justify-center gap-2 fc-press">
+              🗺️ Google Maps Route
+            </a>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      locateNearestWashes(false);
+      if (navigator.geolocation && gpsWatchId === null) {
+        gpsWatchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            if (!pos || !pos.coords) return;
+            applyGpsCoordinates(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, 'Exact GPS tracking • Nearest station updated', true);
+          },
+          () => {},
+          { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+        );
+      }
+    });
+  </script>
+</body>
+</html>
