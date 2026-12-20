@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Автомойки рядом — GPS-навигатор (обновлённый)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-hover: #273549;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --border: rgba(148, 163, 184, 0.18);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #172554 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px 48px;
+    }
+
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    button:hover {
+      background: var(--card-hover);
+      border-color: var(--accent);
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #082f49;
+      border-color: transparent;
+    }
+
+    button.primary:hover {
+      filter: brightness(1.06);
+    }
+
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--border);
+      font-size: 0.9rem;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    .status-bar strong { color: var(--text); }
+
+    .list {
+      display: grid;
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+
+    .card.nearest {
+      border-color: var(--ok);
+      box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.25);
+    }
+
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .badge {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.16);
+      color: #86efac;
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+
+    .meta {
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .dist {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 6px 10px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+
+    a.route-link {
+      text-decoration: none;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 9px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    a.route-link:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .empty {
+      padding: 24px;
+      text-align: center;
+      color: var(--muted);
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Автомойки рядом</h1>
+        <p class="subtitle">Сортировка по расстоянию с проверкой валидных координат GPS</p>
+      </div>
+    </header>
+
+    <div class="controls">
+      <button id="btn-gps" class="primary" type="button">Обновить GPS</button>
+      <button id="btn-demo" type="button">Тест: Иманта, Рига</button>
+    </div>
+
+    <div class="status-bar" id="status-bar">
+      <span id="status-text">GPS не активирован — нажмите «Обновить GPS» или выберите тестовую точку.</span>
+      <span id="coords-text"></span>
+    </div>
+
+    <div class="list" id="washes-list"></div>
+  </div>
+
+  <script>
+    const WASH_LOCATIONS = [
+      { id: 'imanta-1', name: 'WashBox Imanta', address: 'Kurzemes prospekts 132, Rīga', hours: '00:00–24:00', lat: 56.9532, lng: 24.0114 },
+      { id: 'zolitude-1', name: 'AquaJet Zolitūde', address: 'Anniņmuižas bulvāris 78, Rīga', hours: '06:00–23:00', lat: 56.9519, lng: 24.0278 },
+      { id: 'zasulauks-1', name: 'CleanDrive Zasulauks', address: 'Tapešu iela 23, Rīga', hours: '07:00–22:00', lat: 56.9476, lng: 24.0485 },
+      { id: 'marupe-1', name: 'EcoFoam Mārupe', address: 'Lielā iela 44, Mārupe', hours: '00:00–24:00', lat: 56.9052, lng: 24.0512 },
+      { id: 'invalid-1', name: 'Station Without Coords', address: 'Не указаны координаты', hours: '—', lat: null, lng: null }
+    ];
+
+    let currentCoords = null;
+    let hasLiveGps = false;
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function formatDistance(km) {
+      if (typeof km !== 'number' || !Number.isFinite(km)) return '—';
+      if (km < 1) return `${Math.round(km * 1000)} м`;
+      return `${km.toFixed(1)} км`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function applyGpsCoordinates(lat, lng, live = false) {
+      const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+      currentCoords = hasCoords ? { lat, lng } : null;
+      hasLiveGps = Boolean(live && hasCoords);
+
+      let sortedWashes;
+      let nearestStation = null;
+
+      if (hasCoords) {
+        sortedWashes = WASH_LOCATIONS
+          .filter((w) => Number.isFinite(w.lat) && Number.isFinite(w.lng))
+          .map((w) => ({
+            ...w,
+            distanceKm: haversineKm(lat, lng, w.lat, w.lng)
+          }))
+          .sort((a, b) => a.distanceKm - b.distanceKm);
+
+        nearestStation = sortedWashes[0] || null;
+      } else {
+        sortedWashes = WASH_LOCATIONS.map((w) => ({
+          ...w,
+          distanceKm: null
+        }));
+      }
+
+      const statusEl = document.getElementById('status-text');
+      const coordsEl = document.getElementById('coords-text');
+
+      if (hasCoords) {
+        statusEl.innerHTML = hasLiveGps
+          ? '<strong>GPS активен</strong> — список отсортирован по расстоянию.'
+          : '<strong>Тестовые координаты</strong> — список отсортирован по расстоянию.';
+        coordsEl.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      } else {
+        statusEl.textContent = 'Координаты недоступны — показан исходный список.';
+        coordsEl.textContent = '';
+      }
+
+      renderWashesList(sortedWashes, nearestStation);
+    }
+
+    function renderWashesList(sortedWashes, nearestStation) {
+      const listEl = document.getElementById('washes-list');
+
+      if (!Array.isArray(sortedWashes) || sortedWashes.length === 0) {
+        listEl.innerHTML = '<div class="empty">Нет доступных моек с координатами.</div>';
+        return;
+      }
+
+      listEl.innerHTML = sortedWashes.map((w, index) => {
+        const isNearest =
+          hasLiveGps &&
+          index === 0 &&
+          nearestStation &&
+          w.id === nearestStation.id &&
+          typeof w.distanceKm === 'number';
+
+        const mapsUrl =
+          Number.isFinite(w.lat) && Number.isFinite(w.lng)
+            ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${w.lat},${w.lng}`)}`
+            : null;
+
+        return `
+          <article class="card ${isNearest ? 'nearest' : ''}">
+            <div>
+              <div class="card-title">
+                <span>${escapeHtml(w.name)}</span>
+                ${isNearest ? '<span class="badge">Ближайшая</span>' : ''}
+              </div>
+              <div class="meta">${escapeHtml(w.address)} · ${escapeHtml(w.hours)}</div>
+            </div>
+            <div class="right">
+              <span class="dist">${formatDistance(w.distanceKm)}</span>
+              ${mapsUrl ? `<a class="route-link" href="${mapsUrl}" target="_blank" rel="noopener noreferrer">Маршрут</a>` : ''}
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    document.getElementById('btn-gps').addEventListener('click', () => {
+      if (!navigator.geolocation) {
+        document.getElementById('status-text').textContent = 'Geolocation не поддерживается этим браузером.';
+        return;
+      }
+      document.getElementById('status-text').textContent = 'Определяем координаты...';
+      navigator.geolocation.getCurrentPosition(
+        (pos) => applyGpsCoordinates(pos.coords.latitude, pos.coords.longitude, true),
+        (err) => {
+          document.getElementById('status-text').textContent = `Ошибка GPS: ${err.message}`;
+          applyGpsCoordinates(null, null, false);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      );
+    });
+
+    document.getElementById('btn-demo').addEventListener('click', () => {
+      applyGpsCoordinates(56.9565, 24.0068, false);
+    });
+
+    applyGpsCoordinates(null, null, false);
+  </script>
+</body>
+</html>
