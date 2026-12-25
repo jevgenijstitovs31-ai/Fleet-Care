@@ -785,6 +785,8 @@
     let ordersList = [];
     let shiftsList = [];
     let prices = { ...DEFAULT_PRICES };
+    let deletedOrderIds = new Set();
+    let syncRetryState = { consecutiveFailures: 0, nextAllowedAt: 0, lastErrorCode: '' };
     let loggedInStaff = null;
     let userGpsCoords = null;
     const GPS_STALE_MS = 45000;
@@ -875,10 +877,26 @@
       }
     }
 
+    function markOrderDeletedLocally(orderId) {
+      if (!orderId) return;
+      deletedOrderIds.add(String(orderId));
+      if (deletedOrderIds.size > 500) {
+        const trimmed = Array.from(deletedOrderIds).slice(-500);
+        deletedOrderIds = new Set(trimmed);
+      }
+    }
+
     function saveLocalState() {
       persistAuthSession(loggedInStaff);
       const safeStaffList = staffList.map(sanitizeStaffForClientStorage);
-      const payload = { staffList: safeStaffList, ordersList, shiftsList, prices, sessionStaffId: loggedInStaff ? loggedInStaff.id : null };
+      const payload = {
+        staffList: safeStaffList,
+        ordersList,
+        shiftsList,
+        prices,
+        deletedOrderIds: Array.from(deletedOrderIds).slice(-500),
+        sessionStaffId: loggedInStaff ? loggedInStaff.id : null
+      };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       } catch (e) {
@@ -922,12 +940,16 @@
         if (Array.isArray(saved.staffList) && saved.staffList.length > 0) {
           staffList = saved.staffList.filter((u) => u && u.id !== 'worker_evgeny' && u.id !== 'worker_dmitry');
         }
-        if (Array.isArray(saved.ordersList)) ordersList = saved.ordersList;
+        if (Array.isArray(saved.deletedOrderIds)) {
+          deletedOrderIds = new Set(saved.deletedOrderIds.map(String));
+        }
+        if (Array.isArray(saved.ordersList)) {
+          ordersList = saved.ordersList.filter((o) => o && !deletedOrderIds.has(String(o.id)));
+        }
         if (Array.isArray(saved.shiftsList)) shiftsList = saved.shiftsList;
         if (saved.prices && typeof saved.prices === 'object') prices = { ...DEFAULT_PRICES, ...saved.prices };
       }
       await ensureDefaultAdminExists(true);
-      await ensureOrderNumbersAssigned();
       saveLocalState();
     }
 
@@ -996,10 +1018,20 @@
             refreshCurrentView();
           }, onSyncErr));
 
-          firestoreUnsubs.push(onSnapshot(collection(db, ...basePath, 'orders'), (snap) => {
+          let isFirstOrdersSnap = true;
+          firestoreUnsubs.push(onSnapshot(collection(db, ...basePath, 'orders'), async (snap) => {
             if (isStale()) return;
+            if (!isFirstOrdersSnap && typeof snap.docChanges === 'function') {
+              for (const change of snap.docChanges()) {
+                if (change.type === 'removed' && change.doc?.id) {
+                  markOrderDeletedLocally(change.doc.id);
+                }
+              }
+            }
+            isFirstOrdersSnap = false;
             const remoteOrders = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
             ordersList = mergeRemoteOrdersPreservingPending(remoteOrders);
+            await ensureOrderNumbersAssigned();
             saveLocalState();
             refreshCurrentView();
           }, onSyncErr));
@@ -1050,6 +1082,7 @@
               };
               saveLocalState();
               enterAuthenticatedApp();
+              flushPendingOrderSyncs(false);
             } catch (e) {}
           } else {
             stopFirestoreListeners();
@@ -1756,11 +1789,19 @@
       const seatCount = field === 'seatCount' ? value : Number(activeOrder.seatCount || 0);
       const petHair = field === 'petHair' ? value : Boolean(activeOrder.petHair);
       const amount = calculateOrderAmount(activeOrder.carType, ozone, seatCount, petHair, true, loggedInStaff);
-      Object.assign(activeOrder, { ozone, seatCount, petHair, amount });
+      const updatedAt = Date.now();
+      Object.assign(activeOrder, { ozone, seatCount, petHair, amount, updatedAt, needsSync: true });
       saveLocalState();
       renderWorkerDashboard();
       if (db && currentUserAuth && !String(activeOrder.id).startsWith('local_')) {
-        try { await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'orders', activeOrder.id), { ozone, seatCount, petHair, amount }); } catch (e) {}
+        try {
+          await updateDoc(orderDocRef(activeOrder.id), { ozone, seatCount, petHair, amount, updatedAt, needsSync: false });
+          activeOrder.needsSync = false;
+          saveLocalState();
+        } catch (e) {
+          activeOrder.needsSync = true;
+          saveLocalState();
+        }
       }
     };
 
@@ -1826,22 +1867,24 @@
       const amount = calculateOrderAmount(carType, false, 0, false, false, loggedInStaff);
       try {
         const orderNumber = await allocateUniqueOrderNumber();
+        const nowTs = Date.now();
+        const stableOrderId = `ord_${nowTs}_${Math.random().toString(36).slice(2, 8)}`;
         const newOrder = {
-          id: 'local_' + Date.now(),
+          id: stableOrderId,
           orderNumber, workerId: loggedInStaff.id, workerName: loggedInStaff.name, carType, plate,
           locationId: nearestWash?.id || 'genarts_slokas_124', locationName: nearestWash?.name || 'Genarts — Slokas iela 124',
           locationAddress: nearestWash?.address || '', locationLat: nearestWash?.lat ?? null, locationLng: nearestWash?.lng ?? null,
-          ozone: false, seatCount: 0, petHair: false, amount, photoDataUrl: null, status: 'active', startedAt: Date.now(), completedAt: null
+          ozone: false, seatCount: 0, petHair: false, amount, photoDataUrl: null, status: 'active',
+          startedAt: nowTs, updatedAt: nowTs, completedAt: null, needsSync: true
         };
         ordersList.unshift(newOrder);
         saveLocalState();
         renderWorkerDashboard();
-        newOrder.needsSync = true;
-        saveLocalState();
         if (db && currentUserAuth) {
           const synced = await syncSingleOrderToCloud(newOrder);
           if (!synced) {
-            showToast('Order opened locally (will auto-retry sync)', 'error');
+            const errSuffix = syncRetryState.lastErrorCode ? ` (${syncRetryState.lastErrorCode})` : '';
+            showToast(`Order opened locally — sync queued${errSuffix}`, 'error');
           }
         }
         closeNewOrderModal();
@@ -1880,21 +1923,47 @@
       return doc(db, 'artifacts', appId, 'public', 'data', 'orders', String(id));
     }
 
+    function getOrderMutationTs(o) {
+      if (!o) return 0;
+      return Math.max(Number(o.updatedAt) || 0, Number(o.completedAt) || 0, Number(o.startedAt) || 0);
+    }
+
     async function syncSingleOrderToCloud(order) {
       if (!db || !currentUserAuth || !order) return false;
-      const docId = String(order.id || '').startsWith('local_')
-        ? `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
-        : String(order.id);
-      const payload = { ...order, id: docId, needsSync: false, syncedAt: Date.now() };
+      if (deletedOrderIds.has(String(order.id))) {
+        ordersList = ordersList.filter((o) => String(o.id) !== String(order.id));
+        saveLocalState();
+        return true;
+      }
+      const prevId = String(order.id || '');
+      const docId = prevId.startsWith('local_')
+        ? `ord_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+        : prevId;
+      const nowTs = Date.now();
+      order.id = docId;
+      const payload = { ...order, id: docId, needsSync: false, syncedAt: nowTs };
       try {
         await setDoc(orderDocRef(docId), payload, { merge: true });
-        order.id = docId;
+        if (prevId !== docId) {
+          ordersList = ordersList.filter((o) => o === order || String(o.id) !== docId);
+        }
         order.needsSync = false;
-        order.syncedAt = payload.syncedAt;
+        order.syncedAt = nowTs;
+        syncRetryState.consecutiveFailures = 0;
+        syncRetryState.nextAllowedAt = 0;
+        syncRetryState.lastErrorCode = '';
+        setSyncStatus('live', 'Live Auth');
         saveLocalState();
         return true;
       } catch (e) {
+        const errCode = String(e?.code || e?.message || 'sync-failed');
         order.needsSync = true;
+        order.lastSyncError = errCode;
+        syncRetryState.consecutiveFailures += 1;
+        syncRetryState.lastErrorCode = errCode;
+        const backoffMs = Math.min(5 * 60 * 1000, 15000 * Math.pow(2, Math.min(syncRetryState.consecutiveFailures - 1, 4)));
+        syncRetryState.nextAllowedAt = Date.now() + backoffMs;
+        setSyncStatus('local', `Sync Error (${errCode})`);
         saveLocalState();
         return false;
       }
@@ -1902,7 +1971,8 @@
 
     window.flushPendingOrderSyncs = async function(notify = false) {
       if (!db || !currentUserAuth || isFlushingSync) return;
-      const pending = ordersList.filter((o) => o && (o.needsSync || String(o.id || '').startsWith('local_')));
+      if (!notify && syncRetryState.nextAllowedAt && Date.now() < syncRetryState.nextAllowedAt) return;
+      const pending = ordersList.filter((o) => o && !deletedOrderIds.has(String(o.id)) && (o.needsSync || String(o.id || '').startsWith('local_')));
       if (!pending.length) {
         if (notify) showToast('All orders are synced', 'success');
         return;
@@ -1914,7 +1984,13 @@
           if (await syncSingleOrderToCloud(ord)) ok += 1;
         }
         if (notify) {
-          showToast(`Synced ${ok}/${pending.length} order(s)`, ok === pending.length ? 'success' : 'error');
+          const errHint = syncRetryState.lastErrorCode ? `: ${syncRetryState.lastErrorCode}` : '';
+          showToast(
+            ok === pending.length ? `Synced ${ok}/${pending.length} order(s)` : `Synced ${ok}/${pending.length} (error${errHint})`,
+            ok === pending.length ? 'success' : 'error'
+          );
+        } else if (ok < pending.length && syncRetryState.consecutiveFailures === 1) {
+          showToast(`Sync failed (${syncRetryState.lastErrorCode || 'network/rules'}) — will retry`, 'error');
         }
       } finally {
         isFlushingSync = false;
@@ -1923,17 +1999,29 @@
     };
 
     function mergeRemoteOrdersPreservingPending(remoteOrders) {
-      const remoteMap = new Map(remoteOrders.map((o) => [String(o.id), o]));
-      const localPending = ordersList.filter((o) => o && (o.needsSync || String(o.id || '').startsWith('local_')));
-      const merged = [...remoteOrders];
+      const seenIds = new Set();
+      const dedupedRemote = [];
+      for (const r of remoteOrders) {
+        const rid = String(r.id);
+        if (deletedOrderIds.has(rid) || seenIds.has(rid)) continue;
+        seenIds.add(rid);
+        dedupedRemote.push(r);
+      }
+
+      const remoteMap = new Map(dedupedRemote.map((o) => [String(o.id), o]));
+      const localPending = ordersList.filter((o) => o && !deletedOrderIds.has(String(o.id)) && (o.needsSync || String(o.id || '').startsWith('local_')));
+      const merged = [...dedupedRemote];
 
       for (const localOrd of localPending) {
-        const sameIdRemote = remoteMap.get(String(localOrd.id));
+        const lid = String(localOrd.id);
+        const sameIdRemote = remoteMap.get(lid);
         if (sameIdRemote) {
-          if ((localOrd.completedAt || 0) > (sameIdRemote.completedAt || 0) && localOrd.status === 'completed') {
-            const idx = merged.findIndex((x) => String(x.id) === String(localOrd.id));
+          const localNewer = getOrderMutationTs(localOrd) >= getOrderMutationTs(sameIdRemote)
+            || (localOrd.status === 'completed' && sameIdRemote.status !== 'completed');
+          if (localNewer) {
+            const idx = merged.findIndex((x) => String(x.id) === lid);
             if (idx !== -1) {
-              merged[idx] = { ...sameIdRemote, status: 'completed', completedAt: localOrd.completedAt, needsSync: true };
+              merged[idx] = { ...sameIdRemote, ...localOrd, id: lid, needsSync: true };
             }
           }
         } else {
@@ -1954,8 +2042,10 @@
 
       isClosingOrder = true;
       try {
+        const nowTs = Date.now();
         activeOrder.status = 'completed';
-        activeOrder.completedAt = Date.now();
+        activeOrder.completedAt = nowTs;
+        activeOrder.updatedAt = nowTs;
         activeOrder.needsSync = true;
         cb.checked = false;
         updateCloseOrderButtonState();
@@ -1963,31 +2053,12 @@
         renderWorkerDashboard();
 
         if (db && currentUserAuth) {
-          try {
-            if (!String(activeOrder.id).startsWith('local_')) {
-              await updateDoc(orderDocRef(activeOrder.id), {
-                status: 'completed',
-                completedAt: activeOrder.completedAt,
-                needsSync: false
-              });
-              activeOrder.needsSync = false;
-              saveLocalState();
-              showToast(`Order ${activeOrder.plate} completed • +€${Number(activeOrder.amount).toFixed(2)}`, 'success');
-            } else {
-              const synced = await syncSingleOrderToCloud(activeOrder);
-              showToast(
-                synced ? `Order ${activeOrder.plate} completed & synced` : 'Completed locally (sync queued)',
-                synced ? 'success' : 'error'
-              );
-            }
-          } catch (e) {
-            const retried = await syncSingleOrderToCloud(activeOrder);
-            showToast(
-              retried
-                ? `Order ${activeOrder.plate} completed & synced`
-                : `Sync error (${e?.code || e?.message || 'queued for retry'})`,
-              retried ? 'success' : 'error'
-            );
+          const synced = await syncSingleOrderToCloud(activeOrder);
+          if (synced) {
+            showToast(`Order ${activeOrder.plate} completed & synced • +€${Number(activeOrder.amount).toFixed(2)}`, 'success');
+          } else {
+            const errHint = syncRetryState.lastErrorCode ? ` (${syncRetryState.lastErrorCode})` : '';
+            showToast(`Completed locally — sync queued${errHint}`, 'error');
           }
         } else {
           showToast(`Order ${activeOrder.plate} completed (local) • +€${Number(activeOrder.amount).toFixed(2)}`, 'success');
@@ -2236,11 +2307,17 @@
       if (loggedInStaff?.role !== 'admin') return;
       const target = ordersList.find((o) => String(o.id) === String(orderId));
       if (!target || !await showConfirmDialog(`Delete Order ${formatOrderNumber(target.orderNumber)}?`, `Remove ${target.plate}?`, 'Delete Order')) return;
+      markOrderDeletedLocally(target.id);
       await deleteOrderPhotoFromStorage(target);
       ordersList = ordersList.filter((o) => String(o.id) !== String(orderId));
       saveLocalState(); renderAdminDashboard();
       if (db && currentUserAuth && !String(target.id).startsWith('local_')) {
-        try { await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'orders', String(target.id))); } catch (e) {}
+        try {
+          await deleteDoc(orderDocRef(target.id));
+        } catch (e) {
+          showToast(`Deleted locally (cloud error: ${e?.code || e?.message || 'error'})`, 'error');
+          return;
+        }
       }
       showToast(`Order ${target.plate} removed`, 'info');
     };
@@ -2252,7 +2329,10 @@
       if (!toDelete.length) { showToast('No completed orders match filter', 'info'); return; }
       if (!await showConfirmDialog(`Clear ${toDelete.length} Completed Order(s)?`, 'Open/active orders are preserved.', `Clear ${toDelete.length}`)) return;
 
-      for (const o of toDelete) await deleteOrderPhotoFromStorage(o);
+      for (const o of toDelete) {
+        markOrderDeletedLocally(o.id);
+        await deleteOrderPhotoFromStorage(o);
+      }
       const ids = new Set(toDelete.map((o) => o.id));
       ordersList = ordersList.filter((o) => !ids.has(o.id));
       saveLocalState(); renderAdminDashboard();
@@ -2261,10 +2341,13 @@
           const remoteDocs = toDelete.filter((o) => !String(o.id).startsWith('local_'));
           for (let i = 0; i < remoteDocs.length; i += 400) {
             const batch = writeBatch(db);
-            remoteDocs.slice(i, i + 400).forEach((o) => batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'orders', String(o.id))));
+            remoteDocs.slice(i, i + 400).forEach((o) => batch.delete(orderDocRef(o.id)));
             await batch.commit();
           }
-        } catch (e) {}
+        } catch (e) {
+          showToast(`Cleared locally (cloud error: ${e?.code || e?.message || 'error'})`, 'error');
+          return;
+        }
       }
       showToast(`Removed ${toDelete.length} completed order(s)`, 'info');
     };
@@ -2365,6 +2448,13 @@
       startLiveGpsTracking();
       restoreSessionIfNeeded();
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhotoViewerModal(); });
+      window.addEventListener('online', () => { syncRetryState.nextAllowedAt = 0; flushPendingOrderSyncs(false); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') flushPendingOrderSyncs(false);
+      });
+      setInterval(() => {
+        if (loggedInStaff && db && currentUserAuth) flushPendingOrderSyncs(false);
+      }, 30000);
       initOptionalFirebase();
     })();
   </script>
